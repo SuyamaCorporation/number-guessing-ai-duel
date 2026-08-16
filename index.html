@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>数当てゲーム AI対決（バイナリサーチ対戦）</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: linear-gradient(135deg, #0f2027, #203a43, #2c5364); }
+  @keyframes slideIn { from{transform:translateX(-20px);opacity:0;} to{transform:translateX(0);opacity:1;} }
+  .log-entry { animation: slideIn 0.3s ease; }
+  @keyframes bounce-win { 0%,100%{transform:scale(1);} 50%{transform:scale(1.1);} }
+  .win-anim { animation: bounce-win 0.4s ease 3; }
+</style>
+</head>
+<body class="min-h-screen text-white p-4">
+<div class="max-w-2xl mx-auto">
+  <h1 class="text-3xl font-bold text-center mb-1 text-cyan-400">🤖 数当てゲーム AI対決</h1>
+  <p class="text-center text-gray-400 text-sm mb-6">バイナリサーチ vs あなた — 最小回数で当てるのは誰だ！</p>
+
+  <!-- Difficulty -->
+  <div class="bg-white/5 rounded-xl p-4 mb-4 backdrop-blur">
+    <div class="flex gap-3 items-center flex-wrap">
+      <label class="text-sm text-gray-400">難易度:</label>
+      <button class="diff-btn bg-green-700 hover:bg-green-600 px-3 py-1 rounded text-sm font-bold transition-all" data-max="100" aria-label="かんたん: 1〜100">かんたん (1〜100)</button>
+      <button class="diff-btn bg-yellow-700 hover:bg-yellow-600 px-3 py-1 rounded text-sm font-bold transition-all" data-max="1000">ふつう (1〜1000)</button>
+      <button class="diff-btn bg-red-700 hover:bg-red-600 px-3 py-1 rounded text-sm font-bold transition-all" data-max="10000">むずかしい (1〜10000)</button>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+    <!-- Player Panel -->
+    <div class="bg-white/5 rounded-xl p-4 backdrop-blur" role="region" aria-label="プレイヤーパネル">
+      <h2 class="font-bold text-blue-300 mb-3 flex items-center gap-2">👤 あなた <span id="playerTries" class="text-gray-400 text-sm font-normal">試行: 0</span></h2>
+      <div class="flex gap-2 mb-3">
+        <input type="number" id="playerGuess" min="1" max="10000"
+          class="flex-1 bg-white/10 border border-white/20 rounded px-3 py-2 text-white text-center text-xl"
+          placeholder="数を入力" aria-label="推測する数を入力">
+        <button id="guessBtn" class="bg-blue-600 hover:bg-blue-500 px-4 rounded font-bold transition-all"
+          aria-label="推測する">推測</button>
+      </div>
+      <div id="playerHint" class="text-center text-sm min-h-6 rounded py-1"></div>
+      <div id="playerRange" class="text-xs text-gray-400 text-center mt-1"></div>
+    </div>
+
+    <!-- AI Panel -->
+    <div class="bg-white/5 rounded-xl p-4 backdrop-blur" role="region" aria-label="AIパネル">
+      <h2 class="font-bold text-red-300 mb-3 flex items-center gap-2">🤖 AI <span id="aiTries" class="text-gray-400 text-sm font-normal">試行: 0</span></h2>
+      <div class="text-center mb-3">
+        <div id="aiGuess" class="text-4xl font-black text-yellow-400">—</div>
+        <div id="aiHint" class="text-sm text-gray-300 mt-1 min-h-5"></div>
+      </div>
+      <button id="aiStepBtn" class="w-full bg-red-700 hover:bg-red-600 py-2 rounded font-bold transition-all"
+        aria-label="AIを一手進める">▶ AI が推測する</button>
+      <div id="aiRange" class="text-xs text-gray-400 text-center mt-1"></div>
+    </div>
+  </div>
+
+  <!-- Status / Result -->
+  <div id="statusArea" class="bg-white/10 rounded-xl p-4 mb-4 text-center backdrop-blur min-h-12" role="status" aria-live="polite">
+    <p class="text-gray-400">ゲーム開始ボタンを押してください</p>
+  </div>
+
+  <!-- Strategy Guide -->
+  <div id="strategyGuide" class="bg-white/5 rounded-xl p-4 mb-4 backdrop-blur">
+    <h2 class="text-sm font-bold text-green-300 mb-2">📐 最適戦略ガイド（バイナリサーチ）</h2>
+    <p class="text-xs text-gray-300 mb-2">1〜N の範囲なら常に <strong>真ん中の値</strong> を推測するのが最小回数の戦略です。</p>
+    <div id="guideSteps" class="text-xs text-gray-400 font-mono space-y-1"></div>
+  </div>
+
+  <!-- Start & HighScore -->
+  <div class="flex gap-3 items-center">
+    <button id="startBtn" class="flex-1 bg-cyan-600 hover:bg-cyan-500 py-3 rounded-xl font-bold text-lg transition-all"
+      aria-label="ゲームスタート">🎮 ゲームスタート</button>
+    <div class="bg-white/5 rounded-xl px-4 py-3 text-center">
+      <div class="text-xs text-gray-400">ハイスコア</div>
+      <div id="highScore" class="text-yellow-400 font-bold">—</div>
+    </div>
+  </div>
+
+  <!-- Log -->
+  <div class="mt-4 bg-white/5 rounded-xl p-4 backdrop-blur">
+    <h2 class="text-sm text-gray-400 mb-2">📋 推測ログ</h2>
+    <div id="guessLog" class="space-y-1 max-h-40 overflow-y-auto text-sm font-mono"></div>
+  </div>
+</div>
+
+<script>
+function escapeHtml(str) {
+  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+const HS_KEY = 'ng_highscore';
+let gameState = null;
+
+function loadHighScore(max) {
+  const data = JSON.parse(localStorage.getItem(HS_KEY) || '{}');
+  return data[max] || null;
+}
+function saveHighScore(max, tries) {
+  const data = JSON.parse(localStorage.getItem(HS_KEY) || '{}');
+  if (!data[max] || tries < data[max]) data[max] = tries;
+  localStorage.setItem(HS_KEY, JSON.stringify(data));
+}
+
+function startGame() {
+  const activeDiff = document.querySelector('.diff-btn.ring-2') || document.querySelector('[data-max="1000"]');
+  const max = parseInt(activeDiff ? activeDiff.dataset.max : 1000);
+  const secret = Math.floor(Math.random() * max) + 1;
+
+  gameState = {
+    secret, max,
+    playerTries: 0, playerWon: false,
+    aiLow: 1, aiHigh: max, aiTries: 0, aiWon: false,
+    finished: false
+  };
+
+  document.getElementById('playerTries').textContent = '試行: 0';
+  document.getElementById('aiTries').textContent = '試行: 0';
+  document.getElementById('playerHint').textContent = '';
+  document.getElementById('playerHint').className = 'text-center text-sm min-h-6 rounded py-1';
+  document.getElementById('playerRange').textContent = `範囲: 1〜${max}`;
+  document.getElementById('aiGuess').textContent = '—';
+  document.getElementById('aiHint').textContent = `AIの範囲: 1〜${max}`;
+  document.getElementById('aiRange').textContent = '';
+  document.getElementById('playerGuess').value = '';
+  document.getElementById('playerGuess').max = max;
+  document.getElementById('playerGuess').min = 1;
+  document.getElementById('guessLog').innerHTML = '';
+  document.getElementById('statusArea').innerHTML = `<p class="text-cyan-300">1〜${max} の数を当ててください！</p>`;
+  document.getElementById('guessBtn').disabled = false;
+  document.getElementById('aiStepBtn').disabled = false;
+
+  // Show high score
+  const hs = loadHighScore(max);
+  document.getElementById('highScore').textContent = hs ? `${hs}回` : '—';
+
+  // Strategy guide
+  const steps = [];
+  let lo=1, hi=max;
+  for (let i=0; lo<=hi && i<10; i++) {
+    const mid = Math.floor((lo+hi)/2);
+    steps.push(`Step ${i+1}: 範囲 [${lo}, ${hi}] → 推測: ${mid}`);
+    // show both branches
+    lo = mid+1; // assume higher
+  }
+  document.getElementById('guideSteps').innerHTML = steps.map(s => `<div>${escapeHtml(s)}</div>`).join('');
+}
+
+function addLog(who, guess, result) {
+  const log = document.getElementById('guessLog');
+  const entry = document.createElement('div');
+  entry.className = 'log-entry flex justify-between py-0.5 border-b border-white/5';
+  const color = result === '正解!' ? 'text-green-400' : result.includes('大') ? 'text-red-300' : 'text-blue-300';
+  entry.innerHTML = `<span class="${who==='AI'?'text-red-300':'text-blue-300'}">${escapeHtml(who)}</span><span class="text-white">${escapeHtml(String(guess))}</span><span class="${color}">${escapeHtml(result)}</span>`;
+  log.prepend(entry);
+}
+
+function checkGuess(guess, secret, low, high) {
+  if (guess === secret) return { result: '正解!', newLow: low, newHigh: high };
+  if (guess < secret) return { result: '↑ もっと大きい', newLow: guess+1, newHigh: high };
+  return { result: '↓ もっと小さい', newLow: low, newHigh: guess-1 };
+}
+
+document.getElementById('guessBtn').addEventListener('click', () => {
+  if (!gameState || gameState.playerWon || gameState.finished) return;
+  const val = parseInt(document.getElementById('playerGuess').value);
+  if (isNaN(val) || val < 1 || val > gameState.max) {
+    document.getElementById('playerHint').textContent = `1〜${gameState.max} の数を入力してください`;
+    document.getElementById('playerHint').className = 'text-center text-sm min-h-6 rounded py-1 text-red-400';
+    return;
+  }
+  gameState.playerTries++;
+  document.getElementById('playerTries').textContent = `試行: ${gameState.playerTries}`;
+  const { result } = checkGuess(val, gameState.secret, 1, gameState.max);
+  addLog('あなた', val, result);
+  const hint = document.getElementById('playerHint');
+  if (result === '正解!') {
+    hint.textContent = `🎉 正解! ${gameState.playerTries}回で当てました`;
+    hint.className = 'text-center text-sm min-h-6 rounded py-1 text-green-400 font-bold win-anim';
+    gameState.playerWon = true;
+    saveHighScore(gameState.max, gameState.playerTries);
+    document.getElementById('highScore').textContent = `${loadHighScore(gameState.max)}回`;
+    if (gameState.aiWon) showResult();
+  } else {
+    hint.textContent = result;
+    hint.className = `text-center text-sm min-h-6 rounded py-1 ${result.includes('大')? 'text-yellow-300' : 'text-blue-300'}`;
+  }
+});
+
+document.getElementById('aiStepBtn').addEventListener('click', () => {
+  if (!gameState || gameState.aiWon) return;
+  const mid = Math.floor((gameState.aiLow + gameState.aiHigh) / 2);
+  gameState.aiTries++;
+  document.getElementById('aiGuess').textContent = mid;
+  document.getElementById('aiTries').textContent = `試行: ${gameState.aiTries}`;
+  const { result, newLow, newHigh } = checkGuess(mid, gameState.secret, gameState.aiLow, gameState.aiHigh);
+  gameState.aiLow = newLow; gameState.aiHigh = newHigh;
+  addLog('AI', mid, result);
+  document.getElementById('aiRange').textContent = `AI次範囲: ${newLow}〜${newHigh}`;
+  if (result === '正解!') {
+    document.getElementById('aiHint').textContent = `🤖 正解! ${gameState.aiTries}回で当てました`;
+    document.getElementById('aiGuess').className = 'text-4xl font-black text-green-400 win-anim';
+    gameState.aiWon = true;
+    document.getElementById('aiStepBtn').disabled = true;
+    if (gameState.playerWon) showResult();
+  } else {
+    document.getElementById('aiHint').textContent = result;
+  }
+});
+
+function showResult() {
+  const status = document.getElementById('statusArea');
+  if (gameState.playerWon && gameState.aiWon) {
+    const winner = gameState.playerTries <= gameState.aiTries ? 'あなたの勝ち！🏆' : 'AI の勝ち！🤖';
+    status.innerHTML = `<div class="text-xl font-black text-yellow-400">${escapeHtml(winner)}</div><div class="text-sm text-gray-300 mt-1">あなた: ${gameState.playerTries}回 / AI: ${gameState.aiTries}回</div>`;
+  }
+}
+
+document.getElementById('startBtn').addEventListener('click', startGame);
+document.getElementById('playerGuess').addEventListener('keydown', e => { if(e.key==='Enter') document.getElementById('guessBtn').click(); });
+
+document.querySelectorAll('.diff-btn').forEach(btn => {
+  btn.addEventListener('click', function() {
+    document.querySelectorAll('.diff-btn').forEach(b => b.classList.remove('ring-2','ring-white'));
+    this.classList.add('ring-2','ring-white');
+  });
+});
+
+startGame();
+</script>
+</body>
+</html>
